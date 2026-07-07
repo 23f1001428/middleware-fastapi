@@ -9,8 +9,13 @@ app = FastAPI()
 
 EMAIL = "23f1001428@ds.study.iitm.ac.in"
 
+# ----------------------------
+# CORS Configuration
+# ----------------------------
+
 ALLOWED_ORIGINS = [
     "https://app-pyfh3d.example.com",
+    "https://exam.sanand.workers.dev"
 ]
 
 app.add_middleware(
@@ -19,32 +24,44 @@ app.add_middleware(
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Request-ID"],
 )
+
+# ----------------------------
+# Rate Limiter
+# ----------------------------
 
 LIMIT = 12
 WINDOW = 10
 
 clients = defaultdict(deque)
 
+# ----------------------------
+# Middleware
+# ----------------------------
 
 @app.middleware("http")
-async def middleware(request: Request, call_next):
+async def request_context_and_rate_limit(request: Request, call_next):
 
+    # Request ID
     request_id = request.headers.get("X-Request-ID")
 
-    if request_id is None:
+    if not request_id:
         request_id = str(uuid.uuid4())
 
-    client = request.headers.get("X-Client-Id", "anonymous")
+    request.state.request_id = request_id
+
+    # Client ID
+    client_id = request.headers.get("X-Client-Id", "anonymous")
 
     now = time.time()
 
-    q = clients[client]
+    bucket = clients[client_id]
 
-    while q and now - q[0] > WINDOW:
-        q.popleft()
+    while bucket and now - bucket[0] > WINDOW:
+        bucket.popleft()
 
-    if len(q) >= LIMIT:
+    if len(bucket) >= LIMIT:
         return JSONResponse(
             status_code=429,
             content={"detail": "Rate limit exceeded"},
@@ -53,9 +70,7 @@ async def middleware(request: Request, call_next):
             }
         )
 
-    q.append(now)
-
-    request.state.request_id = request_id
+    bucket.append(now)
 
     response = await call_next(request)
 
@@ -63,9 +78,13 @@ async def middleware(request: Request, call_next):
 
     return response
 
+# ----------------------------
+# Endpoint
+# ----------------------------
 
 @app.get("/ping")
 def ping(request: Request):
+
     return {
         "email": EMAIL,
         "request_id": request.state.request_id
