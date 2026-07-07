@@ -9,53 +9,37 @@ app = FastAPI()
 
 EMAIL = "23f1001428@ds.study.iitm.ac.in"
 
-# ----------------------------
-# CORS Configuration
-# ----------------------------
-
 ALLOWED_ORIGINS = [
     "https://app-pyfh3d.example.com",
-    "https://exam.sanand.workers.dev"
+    "https://exam.sanand.workers.dev",
 ]
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
-    allow_credentials=False,
+    allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
     expose_headers=["X-Request-ID"],
 )
-
-# ----------------------------
-# Rate Limiter
-# ----------------------------
 
 LIMIT = 12
 WINDOW = 10
 
 clients = defaultdict(deque)
 
-# ----------------------------
-# Middleware
-# ----------------------------
 
 @app.middleware("http")
 async def request_context_and_rate_limit(request: Request, call_next):
-
-    # Request ID
     request_id = request.headers.get("X-Request-ID")
-
     if not request_id:
         request_id = str(uuid.uuid4())
 
     request.state.request_id = request_id
 
-    # Client ID
     client_id = request.headers.get("X-Client-Id", "anonymous")
 
     now = time.time()
-
     bucket = clients[client_id]
 
     while bucket and now - bucket[0] > WINDOW:
@@ -65,9 +49,7 @@ async def request_context_and_rate_limit(request: Request, call_next):
         return JSONResponse(
             status_code=429,
             content={"detail": "Rate limit exceeded"},
-            headers={
-                "X-Request-ID": request_id
-            }
+            headers={"X-Request-ID": request_id},
         )
 
     bucket.append(now)
@@ -78,14 +60,15 @@ async def request_context_and_rate_limit(request: Request, call_next):
 
     return response
 
-# ----------------------------
-# Endpoint
-# ----------------------------
+
+@app.options("/ping")
+async def options_ping():
+    return {}
+
 
 @app.get("/ping")
-def ping(request: Request):
-
+async def ping(request: Request):
     return {
         "email": EMAIL,
-        "request_id": request.state.request_id
+        "request_id": request.state.request_id,
     }
